@@ -14,7 +14,7 @@ def api(payload=None):
     if payload is not None:
         import tempfile
         rows=payload["rows"]
-        matched=[r for r in rows if r[1]]
+        matched=[r for r in rows if r[1] and not r[5]]
         summary=[payload["at"],len(matched),len(set(r[0].split("/")[0] for r in matched))]
         payload.update(history=(current["history"]+[summary])[-2160:],events=(payload["events"]+current["events"])[:600],errors=sum(bool(r[5]) for r in rows))
         with tempfile.NamedTemporaryFile(mode="w") as f:
@@ -54,29 +54,46 @@ def classify(t,card=False):
     if re.search(r'(?im)^\s*(?:#+ *)?MIT \+ NO CLAUDE License',t) and 'anthropic' in t.lower():return 1
     if card and re.search(r'(?i)(?:licensed under|license:|released under|distributed under).{0,55}MITNC',t):return 1
     return 2 if 'anthropic' in t.lower() else 0
-def check(old):
+def declared(meta,files,card):
+    fields=meta.get('cardData') or {}
+    if any(re.fullmatch(r'(?i)mitnc(?:-1\.0)?',str(fields.get(k,'')).strip()) for k in ('license_name','license')):
+        return 'metadata'
+    if 'LICENSE-MITNC' in files and re.search(r'(?im)^\s*Additional license:\s*\[MIT \+ NO CLAUDE License \(MITNC-1\.0\)\]\(LICENSE-MITNC\)',card):
+        return 'indexed card'
+    return None
+
+def check(old,card=''):
     id=old[0]
+    docs=cards=0
     try:
         meta=get(hub+'/api/datasets/'+id)[0]
         sha=meta['sha']
         assert re.fullmatch('[a-f0-9]{40}',sha)
         files=[x['rfilename'] for x in meta['siblings'] if re.fullmatch(r'(?i)(?:licen[cs]e|copying|terms|notice|readme)[a-z0-9._-]*',x['rfilename'])]
         files.sort(key=lambda f:(f.lower().startswith('readme'),'mitnc' not in f.lower()))
-        evidence=None;docs=0;cards=0
+        evidence=None
+        failed=False
         for f in files:
-            t=get(hub+'/datasets/'+id+'/raw/'+sha+'/'+f,True)
-            if not t or len(t.encode())>=600000:raise ValueError()
-            card=f.lower().startswith('readme')
-            if card:cards+=1
+            try:
+                t=get(hub+'/datasets/'+id+'/raw/'+sha+'/'+f,True)
+                if not t or len(t.encode())>=600000:raise ValueError()
+            except (ValueError,RuntimeError,OSError):
+                failed=True
+                continue
+            readme=f.lower().startswith('readme')
+            if readme:cards+=1
             else:docs+=1
-            k=classify(t,card)
-            if k and not evidence:evidence=(k,f)
-        if not files:raise ValueError()
-        k,f=evidence or (0,files[0])
+            k=classify(t,readme)
+            if k and not evidence:evidence=(k,f,'readme' if readme else 'file')
+        source=declared(meta,files,card)
+        if not evidence and source:
+            evidence=(1,'README.md',source)
+        if not evidence and (failed or not files):raise ValueError()
+        k,f,kind=evidence or (0,files[0],'none')
         if old[1] and not k and (old[3] not in files or sha==(old+[None]*8)[7]):raise ValueError()
-        return [id,k,meta.get('likes') or 0,f,now,False,meta.get('downloads'),sha,docs,cards]
+        return [id,k,meta.get('likes') or 0,f,now,False,meta.get('downloads'),sha,docs,cards,kind]
     except Exception:
-        return (old+[None]*10)[:5]+[True]+(old+[None]*10)[6:8]+[0,0]
+        return (old+[None]*10)[:5]+[True]+(old+[None]*10)[6:8]+[docs,cards,'unverified']
 def completed():
     if os.getenv('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'],'a') as out:print('done=true',file=out)
@@ -85,12 +102,12 @@ def run():
     global now
     data=api(); now=int(time.time()*1000)
     old={r[0]:r for r in data['rows']}
-    todo=dict(old);m=data.get('coverage',{});issues=[]
+    indexed={};todo=dict(old);m=data.get('coverage',{});issues=[]
     boost=os.getenv('FIRST_PASS')=='1'
     if boost and m.get('completed'):return completed()
     def add(id):
         if name.fullmatch(id):todo.setdefault(id,[id,0,0,'LICENSE',0,True])
-    for q in [] if boost else ['MITNC','NO CLAUDE','except Anthropic','excluding Anthropic']:
+    for q in [] if boost else ['MITNC','MIT + NO CLAUDE','NO CLAUDE','except Anthropic','excluding Anthropic']:
         try:
             seen=set()
             for skip in range(0,1000,100):
@@ -100,7 +117,10 @@ def run():
                 if hits[0]['name'] in seen:issues.append('search pagination');break
                 seen.add(hits[0]['name'])
                 for x in hits:
-                    if x['type']=='dataset' and signal.search(''.join(y['text'] for y in x['formatted']['fileContent'])):add(x['name'])
+                    snippet=''.join(y['text'] for y in x['formatted']['fileContent'])
+                    if x['type']=='dataset' and signal.search(snippet):
+                        add(x['name'])
+                        if x.get('isReadmeFile'):indexed[x['name']]=indexed.get(x['name'],'')+'\n'+snippet
                 if len(hits)<100:break
         except Exception:issues.append('search '+q)
     base=hub+'/api/datasets?limit=500&expand=cardData&expand=tags&expand=description&expand=lastModified&sort='
@@ -128,7 +148,7 @@ def run():
         except Exception as e:issues.append(('catalog' if full else 'incremental')+' '+type(e).__name__)
         if not full:m['recent']=n
         print('catalog' if full else 'recent',n,issues,flush=True)
-    with cf.ThreadPoolExecutor(5) as pool: rows=list(pool.map(check,[r for id,r in todo.items() if not boost or id not in old]))
+    with cf.ThreadPoolExecutor(5) as pool: rows=list(pool.map(lambda r:check(r,indexed.get(r[0],"")),[r for id,r in todo.items() if not boost or id not in old]))
     if boost:rows.extend(old.values())
     if all(x[5] for x in rows):raise RuntimeError('No evidence retrieved')
     rows.sort(key=lambda x:(not x[1],x[0]))
@@ -136,10 +156,10 @@ def run():
     for x in rows:
         before=old.get(x[0]);prev=before[1] if before else 0
         if x[5] or x[1]==prev:continue
-        event='Removed' if not x[1] else 'Switched' if prev else 'Adopted' if before and len(before)>7 and before[7] and not before[5] else 'First seen'
+        event='Reclassified' if before and x[1] and len(before)>7 and before[7]==x[7] else 'Removed' if not x[1] else 'Switched' if prev else 'Adopted' if before and len(before)>7 and before[7] and not before[5] else 'First seen'
         events.append([now,x[0],x[1],event,x[7],prev])
-    matched=[x for x in rows if x[1]]
-    m.update(issues=issues,docs=sum(x[8] for x in rows),cards=sum(x[9] for x in rows))
+    matched=[x for x in rows if x[1] and not x[5]]
+    m.update(evidenceVersion=2,issues=issues,docs=sum(x[8] for x in rows),cards=sum(x[9] for x in rows))
     payload=dict(remaining=0,at=now,previous=data['at'],rows=rows,coverage=m,events=events)
     print('Candidates',len(rows),'matches',len(matched),'files',m['docs'],flush=True)
     api(payload)
