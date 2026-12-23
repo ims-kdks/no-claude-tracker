@@ -13,3 +13,11 @@ Use Node 22+ and npm install, then npm run dev. GET /api/data returns rows, hist
 Configure DATABASE_URL for Neon in production. Set the trusted GitHub repository ID and deployment audience in pages/api/data.js for your own installation. Use a complete, cursor-free starting snapshot. The first authenticated GET initializes an empty database from the deployment snapshot. The published source contains an older sample. Live results are served by the API only.
 
 Run python3 scanner/scan.py in .github/workflows/refresh.yml on main via schedule or workflow_dispatch with contents: read and id-token: write. Set TRACKER_URL to the HTTPS origin of the deployment. GitHub Actions provides the short-lived identity. Keep database credentials on the server. The public response omits the catalog cursor.
+
+## Repository license scan
+
+The independent audit.yml workflow checks public repositories in creation order without a keyword filter. Each scheduled run resumes its database checkpoint for up to 50 minutes. It uses GitHub OIDC for /api/audit. The public endpoint returns aggregate progress only. The hourly refresh fetches potential matches privately and checks them again before inclusion. No result files are committed by either job.
+
+A processed entry is a repository attempt. A listed entry has a readable file manifest. The scan reads matching root license, copying, terms and notice files at a specific SHA, skipping files above 600 KB and LFS pointers. Unavailable manifests and unread files are tracked separately. Catalog changes can affect counts. The last full metadata pass provides an approximate denominator. The finish estimate uses elapsed time including scheduler gaps.
+
+Run tests with python3 -m unittest discover -s scanner.

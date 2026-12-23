@@ -1,9 +1,9 @@
 import os,subprocess,json,time,re,urllib.request as u,urllib.error as err,urllib.parse as url,datetime as dt,concurrent.futures as cf
 site=os.environ["TRACKER_URL"].rstrip("/")+"/api/data"
 hub="https://huggingface.co"
-def identity():
+def identity(audience=site):
     endpoint=os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
-    endpoint+=('&' if '?' in endpoint else '?')+url.urlencode({'audience': site})
+    endpoint+=('&' if '?' in endpoint else '?')+url.urlencode({'audience': audience})
     request=u.Request(endpoint,headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
     with u.urlopen(request,timeout=15) as response:
         return json.load(response)['value']
@@ -62,6 +62,9 @@ def declared(meta,files,card):
         return 'indexed card'
     return None
 
+def license_file(filename):
+    return bool(re.fullmatch(r'(?i)(?:licen[cs]e|copying|terms|notice|mitnc|data[-_.]licen[cs]e)[a-z0-9._-]*', filename))
+
 def check(old,card=''):
     id=old[0]
     docs=cards=0
@@ -69,7 +72,7 @@ def check(old,card=''):
         meta=get(hub+'/api/datasets/'+id)[0]
         sha=meta['sha']
         assert re.fullmatch('[a-f0-9]{40}',sha)
-        files=[x['rfilename'] for x in meta['siblings'] if re.fullmatch(r'(?i)(?:licen[cs]e|copying|terms|notice|readme)[a-z0-9._-]*',x['rfilename'])]
+        files=[x['rfilename'] for x in meta['siblings'] if license_file(x['rfilename']) or re.fullmatch(r'(?i)readme[a-z0-9._-]*',x['rfilename'])]
         files.sort(key=lambda f:(f.lower().startswith('readme'),'mitnc' not in f.lower()))
         evidence=None
         failed=False
@@ -107,6 +110,12 @@ def run():
     if boost and m.get('completed'):return completed()
     def add(id):
         if name.fullmatch(id):todo.setdefault(id,[id,0,0,'LICENSE',0,True])
+    try:
+        import audit
+        for repo in audit.checkpoint()['hits']:
+            add(repo)
+    except Exception:
+        issues.append('license scan sync')
     for q in [] if boost else ['MITNC','MIT + NO CLAUDE','NO CLAUDE','except Anthropic','excluding Anthropic']:
         try:
             seen=set()
