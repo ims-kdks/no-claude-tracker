@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://no-claude-tracker.vercel.app/sitemap.xml
