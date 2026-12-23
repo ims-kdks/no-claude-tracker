@@ -10,4 +10,6 @@ Each run checks recently modified Hub records, searches dataset cards for MITNC 
 
 Use Node 22+ and npm install, then npm run dev. GET /api/data returns rows, history, observations and coverage. The storage field distinguishes the bundled snapshot from PostgreSQL. Rows contain identifier, license category (0 unconfirmed, 1 MITNC, 2 custom), likes, file, observed time, recheck flag, downloads, revision, license file count and README count. Times use Unix milliseconds.
 
-Configure DATABASE_URL for Neon and SCAN_SECRET for authenticated imports. Initialize via an authenticated JSON POST to /api/data using the full private snapshot with its pagination cursor. The public response omits that cursor. Run python3 scanner/scan.py with TRACKER_URL and SCAN_SECRET from a trusted scheduler. Do not put secrets in a public repository.
+Configure DATABASE_URL for Neon in production. Set the trusted GitHub repository ID and deployment audience in pages/api/data.js for your own installation. Use a complete, cursor-free starting snapshot. The first authenticated GET initializes an empty database from the deployment snapshot. The published source contains an older sample. Live results are served by the API only.
+
+Run python3 scanner/scan.py in .github/workflows/refresh.yml on main via schedule or workflow_dispatch with contents: read and id-token: write. Set TRACKER_URL to the HTTPS origin of the deployment. GitHub Actions provides the short-lived identity. Keep database credentials on the server. The public response omits the catalog cursor.

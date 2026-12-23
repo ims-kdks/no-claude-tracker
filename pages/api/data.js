@@ -1,26 +1,47 @@
 import { neon } from '@neondatabase/serverless'
-import { timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
 import snapshot from '../../snapshot.json'
-export default async function handler(req,res){
- const db=process.env.DATABASE_URL||process.env.POSTGRES_URL
- const expected=Buffer.from('Bearer '+(process.env.SCAN_SECRET||''))
- const auth=Buffer.from(req.headers.authorization||'')
- const writer=!!process.env.SCAN_SECRET&&auth.length===expected.length&&timingSafeEqual(auth,expected)
- res.setHeader('Cache-Control','no-store')
- if(req.method!=='GET'&&!writer)return res.status(403).end()
- if(!db)return req.method==='GET'?res.json({...snapshot,storage:'snapshot'}):res.status(503).end()
- const sql=neon(db)
- try{
- if(req.method==='POST'){
- const d=req.body
- if(!Number.isSafeInteger(d.at)||!Array.isArray(d.rows)||d.history?.at(-1)?.[0]!==d.at)return res.status(400).end()
- await sql`CREATE TABLE IF NOT EXISTS license_tracker (id int PRIMARY KEY, stamp bigint NOT NULL, content jsonb NOT NULL)`
- await sql`INSERT INTO license_tracker VALUES (1,${d.at},${JSON.stringify(d)}::jsonb) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,content=excluded.content WHERE license_tracker.stamp<excluded.stamp`
- }else if(req.method!=='GET')return res.status(405).end()
- const [row]=await sql`SELECT content FROM license_tracker WHERE id=1`
- if(!row)throw Error()
- const state=row.content
- if(!writer)delete state.coverage.cursor
- return res.json({...state,storage:'postgres'})
- }catch{return !writer&&req.method==='GET'?res.json({...snapshot,storage:'snapshot'}):res.status(503).end()}
+
+const issuer = 'https://token.actions.githubusercontent.com'
+const keys = createRemoteJWKSet(new URL(issuer + '/.well-known/jwks'))
+const audience = 'https://no-claude-tracker.vercel.app/api/data'
+
+async function authorized(header) {
+  if (!header?.startsWith('Bearer ')) return false
+  try {
+    const { payload: p } = await jwtVerify(header.slice(7), keys, {
+      issuer, audience, algorithms: ['RS256'], requiredClaims: ['exp', 'iat']
+    })
+    return p.repository_id === '1506149496' && p.ref === 'refs/heads/main'
+      && p.workflow_ref === p.repository + '/.github/workflows/refresh.yml@refs/heads/main'
+      && ['schedule','workflow_dispatch'].includes(p.event_name)
+  } catch { return false }
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control','private, no-store')
+  const writer = await authorized(req.headers.authorization)
+  if (!writer && (req.method !== 'GET' || req.headers.authorization)) return res.status(403).end()
+  if (!['GET','POST'].includes(req.method)) return res.status(405).end()
+  try {
+    const sql = neon(process.env.DATABASE_URL || process.env.POSTGRES_URL)
+    if (writer) {
+      await sql`CREATE TABLE IF NOT EXISTS license_tracker (id int PRIMARY KEY, stamp bigint NOT NULL, content jsonb NOT NULL)`
+      await sql`INSERT INTO license_tracker VALUES (1,${snapshot.at},${JSON.stringify(snapshot)}::jsonb) ON CONFLICT(id) DO NOTHING`
+    }
+    if (req.method === 'POST') {
+      const d = req.body
+      if (!Number.isSafeInteger(d?.at) || !Array.isArray(d.rows) || !d.coverage ||
+          d.history?.at(-1)?.[0] !== d.at || d.remaining !== 0) return res.status(400).end()
+      const result = await sql`UPDATE license_tracker SET stamp=${d.at},content=${JSON.stringify(d)}::jsonb
+        WHERE id=1 AND stamp=${d.previous} AND stamp<${d.at} RETURNING stamp`
+      if (!result.length) return res.status(409).end()
+    }
+    const [row] = await sql`SELECT content FROM license_tracker WHERE id=1`
+    const state = row.content
+    if (!writer) delete state.coverage.cursor
+    return res.json({...state, storage:'postgres'})
+  } catch {
+    return writer ? res.status(503).end() : res.json({...snapshot,storage:'snapshot'})
+  }
 }

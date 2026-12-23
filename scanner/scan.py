@@ -1,7 +1,13 @@
 import os,subprocess,json,time,re,urllib.request as u,urllib.error as err,urllib.parse as url,datetime as dt,concurrent.futures as cf
 site=os.environ["TRACKER_URL"].rstrip("/")+"/api/data"
 hub="https://huggingface.co"
-secret=os.environ.pop("SCAN_SECRET")
+def identity():
+    endpoint=os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+    endpoint+=('&' if '?' in endpoint else '?')+url.urlencode({'audience': site})
+    request=u.Request(endpoint,headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
+    with u.urlopen(request,timeout=15) as response:
+        return json.load(response)['value']
+
 def api(payload=None):
     global current
     cmd=["curl","-q","-fsS","--max-time","60","-H","@-"]
@@ -19,7 +25,7 @@ def api(payload=None):
     return current
 def send(cmd):
     for i in range(3):
-        r=subprocess.run(cmd,input='Authorization: Bearer '+secret+'\n',text=True,capture_output=True)
+        r=subprocess.run(cmd,input='Authorization: Bearer '+identity()+'\n',text=True,capture_output=True)
         if not r.returncode and r.stdout:return json.loads(r.stdout)
         time.sleep(3)
     raise RuntimeError('Site unavailable')
@@ -134,7 +140,7 @@ def run():
         events.append([now,x[0],x[1],event,x[7],prev])
     matched=[x for x in rows if x[1]]
     m.update(issues=issues,docs=sum(x[8] for x in rows),cards=sum(x[9] for x in rows))
-    payload=dict(at=now,previous=data['at'],rows=rows,coverage=m,events=events)
+    payload=dict(remaining=0,at=now,previous=data['at'],rows=rows,coverage=m,events=events)
     print('Candidates',len(rows),'matches',len(matched),'files',m['docs'],flush=True)
     api(payload)
     saved=api()
