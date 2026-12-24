@@ -156,7 +156,7 @@ def run():
             if not full and m.get('delta')!=now:issues.append('incremental backlog')
         except Exception as e:issues.append(('catalog' if full else 'incremental')+' '+type(e).__name__)
         if not full:m['recent']=n
-        print('catalog' if full else 'recent',n,issues,flush=True)
+        print('Catalog batch checked' if full else 'Recent listings checked',flush=True)
     with cf.ThreadPoolExecutor(5) as pool: rows=list(pool.map(lambda r:check(r,indexed.get(r[0],"")),[r for id,r in todo.items() if not boost or id not in old]))
     if boost:rows.extend(old.values())
     if all(x[5] for x in rows):raise RuntimeError('No evidence retrieved')
@@ -170,11 +170,13 @@ def run():
     matched=[x for x in rows if x[1] and not x[5]]
     m.update(evidenceVersion=2,issues=issues,docs=sum(x[8] for x in rows),cards=sum(x[9] for x in rows))
     payload=dict(remaining=0,at=now,previous=data['at'],rows=rows,coverage=m,events=events)
-    print('Candidates',len(rows),'matches',len(matched),'files',m['docs'],flush=True)
+    print('Saving refresh',flush=True)
     api(payload)
     saved=api()
     assert saved['at']==saved['history'][-1][0]==now and saved['history'][-1][1]==len(matched)
     assert saved['coverage']['count']==m['count']
-    print('Verified',saved['history'][-1],'Catalog total',m['count'])
+    assert saved['remaining']==0
+    if 'license scan sync' in issues: raise RuntimeError('License scan sync failed')
+    print('Refresh saved and verified')
     if boost and saved['coverage'].get('completed'):completed()
 if __name__=='__main__':run()

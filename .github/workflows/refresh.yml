@@ -1,0 +1,19 @@
+name: Refresh dataset directory
+on:
+  workflow_dispatch:
+permissions: {contents: read, id-token: write}
+concurrency:
+  group: atlas-refresh
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Refresh and verify Neon data
+        env:
+          TRACKER_URL: https://no-claude-tracker.vercel.app
+        run: python3 -u scanner/scan.py
