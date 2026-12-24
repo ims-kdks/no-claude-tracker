@@ -12,7 +12,7 @@ async function role(header) {
     if (p.ref !== 'refs/heads/main' || !['schedule','workflow_dispatch'].includes(p.event_name)) return null
     const workflow = name => p.repository + '/.github/workflows/' + name + '.yml@refs/heads/main'
     if (p.repository_id === '1509291943' && p.workflow_ref === workflow('audit')) return 'audit'
-    if (p.repository_id === '1506149496' && p.workflow_ref === workflow('refresh')) return 'refresh'
+    if (p.repository_id === '1509291943' && p.workflow_ref === workflow('refresh')) return 'refresh'
   } catch {}
   return null
 }

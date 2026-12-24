@@ -12,7 +12,7 @@ async function authorized(header) {
     const { payload: p } = await jwtVerify(header.slice(7), keys, {
       issuer, audience, algorithms: ['RS256'], requiredClaims: ['exp', 'iat']
     })
-    return p.repository_id === '1506149496' && p.ref === 'refs/heads/main'
+    return p.repository_id === '1509291943' && p.ref === 'refs/heads/main'
       && p.workflow_ref === p.repository + '/.github/workflows/refresh.yml@refs/heads/main'
       && ['schedule','workflow_dispatch'].includes(p.event_name)
   } catch { return false }

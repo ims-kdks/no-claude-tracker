@@ -12,6 +12,8 @@ Use Node 22+ and npm install, then npm run dev. GET /api/data returns rows, hist
 
 Configure DATABASE_URL for Neon in production. Set the trusted GitHub repository ID and deployment audience in pages/api/data.js for your own installation. Use a complete, cursor-free starting snapshot. The first authenticated GET initializes an empty database from the deployment snapshot. The published source contains an older sample. Live results are served by the API only.
 
+Both jobs run in this repository. The directory refresh is scheduled at minute 17 and the license census at minute 41 of each hour. GitHub may delay scheduled starts.
+
 Run python3 scanner/scan.py in .github/workflows/refresh.yml on main via schedule or workflow_dispatch with contents: read and id-token: write. Set TRACKER_URL to the HTTPS origin of the deployment. GitHub Actions provides the short-lived identity. Keep database credentials on the server. The public response omits the catalog cursor.
 
 ## Repository license scan
