@@ -1,4 +1,4 @@
-import os,subprocess,json,time,re,urllib.request as u,urllib.error as err,urllib.parse as url,datetime as dt,concurrent.futures as cf
+import os,subprocess,json,time,re,urllib.request as u,urllib.error as err,urllib.parse as url,concurrent.futures as cf
 site=os.environ["TRACKER_URL"].rstrip("/")+"/api/data"
 hub="https://huggingface.co"
 def identity(audience=site):
@@ -133,30 +133,35 @@ def run():
                 if len(hits)<100:break
         except Exception:issues.append('search '+q)
     base=hub+'/api/datasets?limit=500&expand=cardData&expand=tags&expand=description&expand=lastModified&sort='
-    for full in [True] if boost else [False,True]:
-        if full and not m.get('cursor') and now-m.get('completed',0)<7*86400000:continue
-        link=(m.get('cursor') or base+'createdAt&direction=1') if full else base+'lastModified&direction=-1'
-        if full and not m.get('cursor'):m['count']=0
-        floor=m.get('delta',now-86400000)-300000
-        n=0
+    if not boost:
+        import incremental
+        def save(work,progress):
+            import tempfile
+            with tempfile.NamedTemporaryFile(mode="w") as f:
+                json.dump(dict(previous=data['at'],work=work,progress=progress),f)
+                f.flush()
+                result=send(['curl','-q','-fsS','--max-time','60','-H','@-','-X','PATCH',
+                             '-H','Content-Type: application/json','--data-binary','@'+f.name,site])
+                if not result.get('saved'):raise RuntimeError('Checkpoint rejected')
+        incremental.run(m,now,save,add,issues)
+    if m.get('cursor') or now-m.get('completed',0)>=7*86400000:
+        link=m.get('cursor') or base+'createdAt&direction=1'
+        if not m.get('cursor'):m['count']=0
+        deadline=time.monotonic()+220
         try:
-            for i in range(80 if full else 40):
+            for _ in range(80):
                 items,nxt=get(link)
-                if not isinstance(items,list) or (not items and not n):raise ValueError()
+                if not isinstance(items,list) or not items:raise ValueError()
                 for x in items:
                     if signal.search(str((x.get('cardData') or {}).get('license_name'))+' '+str(x.get('tags'))+' '+str(x.get('description'))):add(x['id'])
-                n+=len(items)
-                if full:m.update(count=m['count']+len(items),cursor=nxt)
-                if not nxt or (not full and dt.datetime.fromisoformat(items[-1]['lastModified'].replace('Z','+00:00')).timestamp()*1000<floor):
-                    if full:m.update(completed=now,lastCount=m['count'])
-                    else:m.update(delta=now)
+                m.update(count=m['count']+len(items),cursor=nxt)
+                if not nxt:
+                    m.update(completed=now,lastCount=m['count'])
                     break
                 link=nxt
-                if time.time()*1000-now>220000:break
-            if not full and m.get('delta')!=now:issues.append('incremental backlog')
-        except Exception as e:issues.append(('catalog' if full else 'incremental')+' '+type(e).__name__)
-        if not full:m['recent']=n
-        print('Catalog batch checked' if full else 'Recent listings checked',flush=True)
+                if time.monotonic()>deadline:break
+        except Exception as e:issues.append('catalog '+type(e).__name__)
+    now=int(time.time()*1000)
     with cf.ThreadPoolExecutor(5) as pool: rows=list(pool.map(lambda r:check(r,indexed.get(r[0],"")),[r for id,r in todo.items() if not boost or id not in old]))
     if boost:rows.extend(old.values())
     if all(x[5] for x in rows):raise RuntimeError('No evidence retrieved')

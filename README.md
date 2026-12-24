@@ -4,7 +4,7 @@ Independent tracker of Hugging Face dataset licenses that restrict Anthropic. So
 
 ## Method
 
-Each run checks recently modified Hub records, searches dataset cards for MITNC and exclusion language, and advances a saved catalog cursor in batches of up to 40,000 metadata entries. The scanner inspects matching repositories and earlier candidates at specific commits. It checks root license, terms, notice and README files. Explicit MITNC license metadata and indexed additional license declarations paired with a listed LICENSE-MITNC file count as card evidence. Missing evidence preserves previous labels with a recheck flag and excludes those rows from current totals. A first observation is not a license-change date. A catalog pass counts metadata entries, not full file reviews. The search may miss nonstandard clauses, nested files and private data. Downloads are rolling 30-day repository counts, not evidence of training use.
+Each refresh inspects file manifests and recognized root license files for every new or modified public Hub repository in its time window, regardless of metadata keywords. It also searches dataset cards for MITNC and exclusion language, and advances a saved catalog cursor in batches of up to 40,000 metadata entries. The scanner inspects matching repositories and earlier candidates at specific commits. It checks root license, terms, notice and README files. Explicit MITNC license metadata and indexed additional license declarations paired with a listed LICENSE-MITNC file count as card evidence. Missing evidence preserves previous labels with a recheck flag and excludes those rows from current totals. A first observation is not a license-change date. A catalog pass counts metadata entries, not full file reviews. The search may miss nonstandard clauses, nested files and private data. Downloads are rolling 30-day repository counts, not evidence of training use.
 
 ## Run
 
@@ -14,7 +14,7 @@ Configure DATABASE_URL for Neon in production. Set the trusted GitHub repository
 
 Both jobs run in this repository. The directory refresh is scheduled at minute 17 and the license census at minute 41 of each hour. GitHub may delay scheduled starts.
 
-Run python3 scanner/scan.py in .github/workflows/refresh.yml on main via schedule or workflow_dispatch with contents: read and id-token: write. Set TRACKER_URL to the HTTPS origin of the deployment. GitHub Actions provides the short-lived identity. Keep database credentials on the server. The public response omits the catalog cursor.
+Run python3 scanner/scan.py in .github/workflows/refresh.yml on main via schedule or workflow_dispatch with contents: read and id-token: write. Set TRACKER_URL to the HTTPS origin of the deployment. GitHub Actions provides the short-lived identity. Keep database credentials on the server. The public response omits the catalog cursor and pending repository IDs. coverage.incremental reports attempts, readable manifests, files and failures. The refresh uses a five-minute overlap, retries inaccessible items once after the pass, and advances coverage.delta only after draining the window. The first checkpoint is saved after 20 attempts and subsequent batches contain up to 100. A later run resumes an unfinished window before starting a new one.
 
 ## Repository license scan
 
