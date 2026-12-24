@@ -1,23 +1,53 @@
 name: License file census
 on:
+  # Recovery if a runner dies or the handoff fails. Disabled on completion.
   schedule:
-    - cron: '41 * * * *'
+    - cron: '41 */6 * * *'
   workflow_dispatch:
-permissions:
-  contents: read
-  id-token: write
+    inputs:
+      short_segment:
+        description: Test checkpoint handoff after one batch
+        type: boolean
+        default: false
+permissions: {}
 concurrency:
   group: license-census
   cancel-in-progress: false
 jobs:
   census:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 59
+    timeout-minutes: 355
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      done: ${{ steps.scan.outputs.done }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Resume file checks
+        id: scan
         env:
           TRACKER_URL: https://no-claude-tracker.vercel.app
+          SHORT_SEGMENT: ${{ inputs.short_segment }}
         run: python3 -u scanner/audit.py
+  handoff:
+    needs: census
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Continue from checkpoint or retire the completed census
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DONE: ${{ needs.census.outputs.done }}
+        run: |
+          workflow="repos/$GITHUB_REPOSITORY/actions/workflows/audit.yml"
+          case "$DONE" in
+            true) gh api -X PUT "$workflow/disable" ;;
+            false) gh api -X POST "$workflow/dispatches" -f ref=main ;;
+            *) exit 1 ;;
+          esac

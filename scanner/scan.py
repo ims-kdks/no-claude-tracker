@@ -97,17 +97,11 @@ def check(old,card=''):
         return [id,k,meta.get('likes') or 0,f,now,False,meta.get('downloads'),sha,docs,cards,kind]
     except Exception:
         return (old+[None]*10)[:5]+[True]+(old+[None]*10)[6:8]+[docs,cards,'unverified']
-def completed():
-    if os.getenv('GITHUB_OUTPUT'):
-        with open(os.environ['GITHUB_OUTPUT'],'a') as out:print('done=true',file=out)
-    print('Initial catalog pass complete')
 def run():
     global now
     data=api(); now=int(time.time()*1000)
     old={r[0]:r for r in data['rows']}
     indexed={};todo=dict(old);m=data.get('coverage',{});issues=[]
-    boost=os.getenv('FIRST_PASS')=='1'
-    if boost and m.get('completed'):return completed()
     def add(id):
         if name.fullmatch(id):todo.setdefault(id,[id,0,0,'LICENSE',0,True])
     try:
@@ -116,7 +110,7 @@ def run():
             add(repo)
     except Exception:
         issues.append('license scan sync')
-    for q in [] if boost else ['MITNC','MIT + NO CLAUDE','NO CLAUDE','except Anthropic','excluding Anthropic']:
+    for q in ['MITNC','MIT + NO CLAUDE','NO CLAUDE','except Anthropic','excluding Anthropic']:
         try:
             seen=set()
             for skip in range(0,1000,100):
@@ -132,38 +126,18 @@ def run():
                         if x.get('isReadmeFile'):indexed[x['name']]=indexed.get(x['name'],'')+'\n'+snippet
                 if len(hits)<100:break
         except Exception:issues.append('search '+q)
-    base=hub+'/api/datasets?limit=500&expand=cardData&expand=tags&expand=description&expand=lastModified&sort='
-    if not boost:
-        import incremental
-        def save(work,progress):
-            import tempfile
-            with tempfile.NamedTemporaryFile(mode="w") as f:
-                json.dump(dict(previous=data['at'],work=work,progress=progress),f)
-                f.flush()
-                result=send(['curl','-q','-fsS','--max-time','60','-H','@-','-X','PATCH',
-                             '-H','Content-Type: application/json','--data-binary','@'+f.name,site])
-                if not result.get('saved'):raise RuntimeError('Checkpoint rejected')
-        incremental.run(m,now,save,add,issues)
-    if m.get('cursor') or now-m.get('completed',0)>=7*86400000:
-        link=m.get('cursor') or base+'createdAt&direction=1'
-        if not m.get('cursor'):m['count']=0
-        deadline=time.monotonic()+220
-        try:
-            for _ in range(80):
-                items,nxt=get(link)
-                if not isinstance(items,list) or not items:raise ValueError()
-                for x in items:
-                    if signal.search(str((x.get('cardData') or {}).get('license_name'))+' '+str(x.get('tags'))+' '+str(x.get('description'))):add(x['id'])
-                m.update(count=m['count']+len(items),cursor=nxt)
-                if not nxt:
-                    m.update(completed=now,lastCount=m['count'])
-                    break
-                link=nxt
-                if time.monotonic()>deadline:break
-        except Exception as e:issues.append('catalog '+type(e).__name__)
+    import incremental
+    def save(work,progress):
+        import tempfile
+        with tempfile.NamedTemporaryFile(mode="w") as f:
+            json.dump(dict(previous=data['at'],work=work,progress=progress),f)
+            f.flush()
+            result=send(['curl','-q','-fsS','--max-time','60','-H','@-','-X','PATCH',
+                         '-H','Content-Type: application/json','--data-binary','@'+f.name,site])
+            if not result.get('saved'):raise RuntimeError('Checkpoint rejected')
+    incremental.run(m,now,save,add,issues)
     now=int(time.time()*1000)
-    with cf.ThreadPoolExecutor(5) as pool: rows=list(pool.map(lambda r:check(r,indexed.get(r[0],"")),[r for id,r in todo.items() if not boost or id not in old]))
-    if boost:rows.extend(old.values())
+    with cf.ThreadPoolExecutor(5) as pool: rows=list(pool.map(lambda r:check(r,indexed.get(r[0],"")),todo.values()))
     if all(x[5] for x in rows):raise RuntimeError('No evidence retrieved')
     rows.sort(key=lambda x:(not x[1],x[0]))
     events=[]
@@ -183,5 +157,4 @@ def run():
     assert saved['remaining']==0
     if 'license scan sync' in issues: raise RuntimeError('License scan sync failed')
     print('Refresh saved and verified')
-    if boost and saved['coverage'].get('completed'):completed()
 if __name__=='__main__':run()

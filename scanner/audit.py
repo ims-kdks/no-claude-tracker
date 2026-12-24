@@ -30,7 +30,7 @@ def request(path, raw=False):
     for attempt in range(3):
         with lock:
             time.sleep(max(0,next_call-time.monotonic()))
-            next_call = time.monotonic()+0.70
+            next_call = time.monotonic()+0.62
         try:
             req=urllib.request.Request(path,headers={'User-Agent':'NoClaudeTracker/3.0'})
             with urllib.request.urlopen(req,timeout=20) as res:
@@ -103,18 +103,22 @@ def step(state,pool,size):
 def run():
     state=checkpoint()
     if state.get('done'):
-        print('Pass complete')
-        return
-    stop=time.monotonic()+3000
+        return True
+    stop=time.monotonic()+330*60
     state.setdefault('started',int(time.time()*1000))
-    with cf.ThreadPoolExecutor(4) as pool:
+    short=os.getenv('SHORT_SEGMENT')=='true'
+    with cf.ThreadPoolExecutor(5) as pool:
         while time.monotonic()<stop and not state.get('done'):
-            step(state,pool,50 if state['processed'] else 12)
+            step(state,pool,12 if short or not state['processed'] else 50)
             state['updated']=int(time.time()*1000)
             state=checkpoint(state)
             print('Checkpoint saved',flush=True)
-    if state.get('done'):
-        print('Pass complete')
+            if short:
+                break
+    return bool(state['done'])
 
 if __name__=='__main__':
-    run()
+    done=run()
+    if os.getenv('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+            print('done='+str(done).lower(),file=out)
