@@ -31,9 +31,18 @@ export default async function handler(req,res) {
       const d=req.body
       if (!Number.isSafeInteger(d?.version) || !Number.isSafeInteger(d.processed) ||
           d.listed+d.missingList!==d.processed || !Array.isArray(d.hits) || !Array.isArray(d.pending) ||
+          (d.schema===2 && (!Array.isArray(d.retry) || !Number.isSafeInteger(d.retried) ||
+            !Number.isSafeInteger(d.unverified) || (d.done && (d.retry.length || d.pending.length || d.next)))) ||
           !d.hits.every(id=>/^[\w.-]+(\/[\w.-]+)?$/.test(id))) return res.status(400).end()
       const changed=await sql`UPDATE license_census SET content=${JSON.stringify(d)}::jsonb,version=version+1
-        WHERE id=1 AND version=${d.version} AND (content->>'processed')::int < ${d.processed} RETURNING version`
+        WHERE id=1 AND version=${d.version} AND (
+          (COALESCE((content->>'schema')::int,1)=1 AND
+            ((content->>'processed')::int < ${d.processed} OR
+              (${d.schema===2} AND (content->>'processed')::int = ${d.legacy?.processed ?? -1})))
+          OR ((content->>'schema')::int=2 AND ${d.schema===2} AND
+            ((content->>'processed')::int < ${d.processed} OR
+              ((content->>'processed')::int = ${d.processed} AND (content->>'retried')::int < ${d.retried ?? 0})))
+        ) RETURNING version`
       if (!changed.length) return res.status(409).end()
       return res.json({...d,version:changed[0].version})
     }
@@ -42,6 +51,10 @@ export default async function handler(req,res) {
     if (access==='audit') return res.json({...d,version:row.version})
     if (access==='refresh') return res.json({hits:d.hits})
     const {processed,listed,missingList,withFiles,files,unread,started,updated,done}=d
-    return res.json({processed,listed,missingList,withFiles,files,unread,started,updated,done,matched:d.hits.length})
+    const extra=d.schema===2 ? {
+      schema:2,legacyProcessed:d.legacy.processed,cards:d.cards,noDocs:d.noDocs,
+      retryPending:d.retry.length,retried:d.retried,unverified:d.unverified
+    } : {}
+    return res.json({...extra,processed,listed,missingList,withFiles,files,unread,started,updated,done,matched:d.hits.length})
   } catch {return res.status(503).end()}
 }

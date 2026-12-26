@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 import scan
 
-FIRST = scan.hub + '/api/datasets?limit=500&expand=sha&sort=createdAt&direction=1'
+FIRST = scan.hub + '/api/datasets?limit=500&expand=sha&sort=createdAt&direction=-1'
 ENDPOINT = scan.site.replace('/api/data','/api/audit')
 lock = threading.Lock()
 next_call = 0.0
@@ -56,12 +56,12 @@ def request(path, raw=False):
     raise RuntimeError('Hub unavailable')
 
 def inspect_repo(repo):
-    counts={'listed':0,'withFiles':0,'files':0,'unread':0,'missingList':0}
+    counts={'listed':0,'withFiles':0,'files':0,'unread':0,'missingList':0,'cards':0,'noDocs':0}
     found=False
     try:
         if not scan.name.fullmatch(repo):
             raise ValueError()
-        info,_=request(scan.hub+'/api/datasets/'+repo+'?expand=siblings&expand=sha')
+        info,_=request(scan.hub+'/api/datasets/'+repo+'?expand=siblings&expand=sha&expand=cardData')
         sha=info['sha']
         if not re.fullmatch('[a-f0-9]{40}',sha) or not isinstance(info['siblings'],list):
             raise ValueError()
@@ -71,37 +71,73 @@ def inspect_repo(repo):
         return counts,False
     counts['listed']=1
     counts['withFiles']=int(bool(files))
+    files.extend(f['rfilename'] for f in info['siblings'] if scan.readme_file(f['rfilename']))
+    counts['noDocs']=int(not files)
+    found=bool(scan.declared(info,files,''))
     for filename in files:
         try:
             body=request(scan.hub+'/datasets/'+repo+'/raw/'+sha+'/'+urllib.parse.quote(filename),True)
-            counts['files']+=1
-            if scan.classify(body):
+            card=scan.readme_file(filename)
+            counts['cards' if card else 'files']+=1
+            if scan.classify(body,card):
                 found=True
         except (OSError,ValueError,RuntimeError):
             counts['unread']+=1
     return counts,found
 
+# Delay by catalog entries, not wall time. The queue stays bounded even on
+# a long run. Drain remaining attempts at end of catalog before retiring.
+DELAYS=(100,500,1500)
+
+def upgrade(state):
+    if state.get('schema')==2 or state.get('done'):
+        return state
+    legacy={k:v for k,v in state.items() if k not in ('hits','version')}
+    return dict(schema=2,version=state.get('version',0),legacy=legacy,
+                processed=0,hits=state['hits'],pending=[],next=FIRST,
+                retry=[],unverified=0,retried=0,done=False)
+
+def record(state,repo,counts,hit,attempt=0,previous=None):
+    if hit and repo not in state['hits']:
+        state['hits'].append(repo)
+    if previous:
+        state['retried']+=1
+        if counts['missingList'] or (previous['listed'] and counts['unread']>previous['unread']):
+            counts=previous
+    for k,v in counts.items():
+        state[k]=state.get(k,0)+v-(previous or {}).get(k,0)
+    if counts['missingList'] or counts['unread']:
+        if attempt<len(DELAYS):
+            state['retry'].append([state['processed']+DELAYS[attempt],repo,attempt+1,counts])
+        else:
+            state['unverified']+=1
+
 def step(state,pool,size):
-    if not state.get('pending'):
-        items,link=request(state.get('next') or FIRST)
-        if not isinstance(items,list) or not items or (link and link==state.get('next')):
+    if not state['pending'] and state['next']:
+        items,link=request(state['next'])
+        if not isinstance(items,list) or not items or (link and link==state['next']):
             raise RuntimeError('Catalog pagination stalled')
         state.update(pending=[item['id'] for item in items],next=link)
-    batch=state['pending'][:size]
+    # Bound checkpoint size during widespread file access failures.
+    drain=len(state['retry'])>=1000
+    batch=[] if drain else state['pending'][:size]
     results=list(pool.map(inspect_repo,batch))
     if len(batch)>=5 and all(c['missingList'] for c,_ in results):
         raise RuntimeError('No manifests returned, keeping previous checkpoint')
-    for repo,(counts,hit) in zip(batch,results):
-        for k,v in counts.items():
-            state[k]=state.get(k,0)+v
-        if hit and repo not in state['hits']:
-            state['hits'].append(repo)
     state['processed']+=len(batch)
+    for repo,(counts,hit) in zip(batch,results):
+        record(state,repo,counts,hit)
     del state['pending'][:len(batch)]
-    state['done']=not state['pending'] and not state['next']
+    end=not state['pending'] and not state['next']
+    state['retry'].sort(key=lambda x:x[0])
+    due=[x for x in state['retry'][:size] if end or drain or x[0]<=state['processed']]
+    del state['retry'][:len(due)]
+    for (_,repo,attempt,previous),(counts,hit) in zip(due,pool.map(inspect_repo,[x[1] for x in due])):
+        record(state,repo,counts,hit,attempt,previous)
+    state['done']=end and not state['retry']
 
 def run():
-    state=checkpoint()
+    state=upgrade(checkpoint())
     if state.get('done'):
         return True
     stop=time.monotonic()+330*60

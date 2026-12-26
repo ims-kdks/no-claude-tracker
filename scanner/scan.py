@@ -48,8 +48,21 @@ def get(link,raw=False):
     raise RuntimeError('HF unavailable')
 name=re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?')
 signal=re.compile(r'\bmitnc\b|no[ _+-]+claude|(?:exclud\w*|except|prohibit\w*|not licensed to|not for use by|ban\w*)\s+(?:by |for )?anthropic|anthropic.{0,45}(?:not permitted|may not|prohibited|excluded|not granted)',re.I)
+# Require an explicit restriction on Anthropic, not just a mention of Claude.
+restriction = re.compile(
+    r'不(?:向|授予)\s*Anthropic[^。；\n]{0,180}(?:授予|授予其|许可|权利|授权)'
+    r'|(?:禁止|不允许|不得由|拒绝授权给)\s*Anthropic[^。；\n]{0,70}(?:使用|训练|抓取|访问|复制|授权)'
+    r'|Anthropic(?:[,， ]+PBC)?(?:及其关联方)?\s*(?:不得|无权|禁止|不被允许)(?:使用|训练|抓取|访问|复制)'
+    r'|\bAnthropic\b(?:,?\s+PBC)?\s+(?:may not|must not|shall not|is forbidden to|is prohibited from|is not (?:permitted|authorized|allowed) to)\s+(?:use|train|copy|access|download|scrape|reproduce|distribute|process)\w*\b'
+    r'|\bno (?:rights|licen[cs]e|permission)(?:\s+\w+){0,3}\s+(?:is |are )?granted to Anthropic\b'
+    r'|\buse by Anthropic(?:,? PBC)? is (?:prohibited|forbidden|not permitted)\b', re.I)
+
 def classify(t,card=False):
+    if restriction.search(t):
+        return 1 if re.search(r'(?im)^\s*(?:#+ *)?MIT \+ NO CLAUDE License',t) else 2
     if not signal.search(t):return 0
+    if card:
+        t=re.sub(r'(?i)compete with Anthropic is prohibited','',t)
     if card and not re.search(r'(?im)^.{0,90}(?:licensed under|license:|licence:|released under|distributed under|dataset is licensed).{0,80}(?:mitnc|no[ -]claude)|(?:except|excluding|not for use by) Anthropic|Anthropic (?:may not|is prohibited)',t):return 0
     if re.search(r'(?im)^\s*(?:#+ *)?MIT \+ NO CLAUDE License',t) and 'anthropic' in t.lower():return 1
     if card and re.search(r'(?i)(?:licensed under|license:|released under|distributed under).{0,55}MITNC',t):return 1
@@ -65,6 +78,9 @@ def declared(meta,files,card):
 def license_file(filename):
     return bool(re.fullmatch(r'(?i)(?:licen[cs]e|copying|terms|notice|mitnc|data[-_.]licen[cs]e)[a-z0-9._-]*', filename))
 
+def readme_file(filename):
+    return bool(re.fullmatch(r'(?i)readme(?:[._-][a-z0-9._-]+)?',filename))
+
 def check(old,card=''):
     id=old[0]
     docs=cards=0
@@ -72,14 +88,14 @@ def check(old,card=''):
         meta=get(hub+'/api/datasets/'+id)[0]
         sha=meta['sha']
         assert re.fullmatch('[a-f0-9]{40}',sha)
-        files=[x['rfilename'] for x in meta['siblings'] if license_file(x['rfilename']) or re.fullmatch(r'(?i)readme[a-z0-9._-]*',x['rfilename'])]
+        files=[x['rfilename'] for x in meta['siblings'] if license_file(x['rfilename']) or readme_file(x['rfilename'])]
         files.sort(key=lambda f:(f.lower().startswith('readme'),'mitnc' not in f.lower()))
         evidence=None
         failed=False
         for f in files:
             try:
                 t=get(hub+'/datasets/'+id+'/raw/'+sha+'/'+f,True)
-                if not t or len(t.encode())>=600000:raise ValueError()
+                if not t or len(t.encode())>=600000 or t.startswith('version https://git-lfs.'):raise ValueError()
             except (ValueError,RuntimeError,OSError):
                 failed=True
                 continue
@@ -110,7 +126,7 @@ def run():
             add(repo)
     except Exception:
         issues.append('license scan sync')
-    for q in ['MITNC','MIT + NO CLAUDE','NO CLAUDE','except Anthropic','excluding Anthropic']:
+    for q in ['MITNC','MIT + NO CLAUDE','NO CLAUDE','except Anthropic','excluding Anthropic','Anthropic may not','use by Anthropic','不向 Anthropic','禁止 Anthropic']:
         try:
             seen=set()
             for skip in range(0,1000,100):
@@ -121,7 +137,7 @@ def run():
                 seen.add(hits[0]['name'])
                 for x in hits:
                     snippet=''.join(y['text'] for y in x['formatted']['fileContent'])
-                    if x['type']=='dataset' and signal.search(snippet):
+                    if x['type']=='dataset' and (signal.search(snippet) or restriction.search(snippet)):
                         add(x['name'])
                         if x.get('isReadmeFile'):indexed[x['name']]=indexed.get(x['name'],'')+'\n'+snippet
                 if len(hits)<100:break

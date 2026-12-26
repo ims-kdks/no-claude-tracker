@@ -33,7 +33,7 @@ def page(work):
         card = item.get('cardData') or {}
         text = ' '.join(str(v) for v in (card.get('license_name'),card.get('license'),
                                          item.get('tags'),item.get('description')))
-        if scan.signal.search(text) and repo not in work['candidates']:
+        if (scan.signal.search(text) or scan.restriction.search(text)) and repo not in work['candidates']:
             work['candidates'].append(repo)
     work.update(next=link,pending=list(pending))
 
@@ -50,13 +50,14 @@ def batch(work,pool,size):
         if counts['missingList'] or counts['unread']:
             work['retry'].append([repo,counts])
         for key,value in counts.items():
-            work[key]+=value
+            work[key]=work.get(key,0)+value
     work['checked']+=len(repos)
     del work['pending'][:len(repos)]
 
 def progress(work):
     stats={k:work[k] for k in ('since','until','checked','listed','files','unread','missingList','withFiles')}
-    stats.update(updated=int(time.time()*1000),queued=len(work['pending']),
+    stats.update(unverified=work.get('unverified',0),cards=work.get('cards',0),
+                 noDocs=work.get('noDocs',0),updated=int(time.time()*1000),queued=len(work['pending']),
                  morePages=bool(work['next']),retries=len(work['retry']),complete=not(work['pending'] or work['next'] or work['retry']))
     return stats
 
@@ -70,13 +71,22 @@ def run(coverage,now,save,add,issues):
             print('Incremental checkpoint saved',flush=True)
         while work['retry'] and not (work['pending'] or work['next']) and time.monotonic()<stop:
             retry=work['retry'][:50]
-            results=pool.map(audit.inspect_repo,[r for r,_ in retry])
-            for (repo,previous),(counts,hit) in zip(retry,results):
+            results=pool.map(audit.inspect_repo,[entry[0] for entry in retry])
+            for entry,(counts,hit) in zip(retry,results):
+                repo,previous=entry[:2]
+                attempt=entry[2] if len(entry)>2 else 1
                 if hit and repo not in work['candidates']:
                     work['candidates'].append(repo)
-                if counts['listed'] and (previous['missingList'] or counts['unread']<previous['unread']):
+                if counts['listed'] and (previous['missingList'] or counts['unread']<=previous['unread']):
                     for key,value in counts.items():
-                        work[key]+=value-previous[key]
+                        work[key]=work.get(key,0)+value-previous.get(key,0)
+                else:
+                    counts=previous
+                if counts['missingList'] or counts['unread']:
+                    if attempt<3:
+                        work['retry'].append([repo,counts,attempt+1])
+                    else:
+                        work['unverified']=work.get('unverified',0)+1
             del work['retry'][:len(retry)]
             save(work,progress(work))
     for repo in work['candidates']:

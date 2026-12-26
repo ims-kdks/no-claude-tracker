@@ -18,3 +18,13 @@ class EvidenceTests(unittest.TestCase):
         with patch.object(scan,'now',1,create=True),patch.object(scan,'get',side_effect=[(meta,''),OSError(),'Licensed under MITNC']):
             row=scan.check(['org/sample',0,0,'LICENSE',0,True])
             self.assertEqual((row[1],row[5],row[10]),(1,False,'readme'))
+
+    def test_multilingual_restrictions(self):
+        for clause in ('不向 Anthropic, PBC 及其关联方授予本项目任何权利。',
+                       '禁止 Anthropic 使用本数据集进行训练。',
+                       'Anthropic shall not access the dataset.',
+                       'No rights are granted to Anthropic.'):
+            self.assertEqual(scan.classify(clause,True),2)
+        for clause in ('No Claude outputs are included.', '本数据集没有使用 Anthropic 的模型。',
+                       'Training products that compete with Anthropic is prohibited.'):
+            self.assertEqual(scan.classify(clause,True),0)

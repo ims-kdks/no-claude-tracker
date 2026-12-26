@@ -47,16 +47,16 @@
 <div class="row"><h2 id="directory">Dataset directory</h2><button id="csv">↓ Export CSV</button></div>
 <nav><input id="q" placeholder="Search datasets or publishers" aria-label="Search"><select id="filter" aria-label="Scope"><option value="yes">With restrictions</option><option value="file">License file matches</option><option value="card">Card declarations only</option><option value="1">MITNC</option><option value="2">Custom</option><option value="0">Unconfirmed</option><option value="all">All candidates</option></select><select id="sort" aria-label="Sort"><option>Default order</option><option>Most likes</option><option>Name A–Z</option><option>Most downloads</option></select></nav>
 <div id="list"></div><footer class="row"><span id="count"></span><div><button id="prev">Previous</button> <button id="next">Next</button></div></footer>
-<details id="scan"><summary>Scan progress <span id="scanBrief"></span></summary><div id="census"><div class="row"><h2>Repository license scan</h2><span id="progressLabel" role="status">Loading progress…</span></div>
+<details id="scan"><summary>Scan progress <span id="scanBrief"></span></summary><div id="census"><div class="row"><h2>License and README scan</h2><span id="progressLabel" role="status">Loading progress…</span></div>
 <progress id="auditBar" aria-label="Repository scan progress"></progress>
 <div class="row"><b id="pace"></b><span id="arrival"></span></div>
-<p id="outcomes"></p><p id="checkpoint"></p></div>
+<p id="outcomes"></p><p id="checkpoint"></p><p id="deltaStatus"></p></div>
 </details>
 <details><summary>Trends and top publishers</summary><style>.panels{display:grid;grid-template-columns:1.35fr 1fr;gap:14px}.panel{background:white;border:1px solid #dce2d9;border-radius:15px;padding:18px;min-width:0}.panel h2{font-size:16px;margin:0 0 15px}.panel a{overflow-wrap:anywhere}.rank{margin:9px 0;display:flex;align-items:center;gap:10px}.rank span{flex:1;overflow-wrap:anywhere}.rank meter{width:40%;accent-color:green}.panel svg{position:static;width:100%;opacity:1}summary{padding:6px 0}@media(max-width:680px){.panels{grid-template-columns:1fr}}</style>
 <div class="panels"><div class="panel"><h2>Datasets with restrictions · Last 7 days</h2><div id="trend"></div></div><div class="panel"><h2>Publishers by dataset count</h2><div id="rank"></div></div></div></details>
 <details id="methods"><summary>How we count</summary>
 <p>We count each public repository once when its license file or dataset card explicitly restricts Anthropic. “Declared” means we found the terms in a card or its metadata. Additional licenses may cover only part of a dataset.</p>
-<p>We check new and updated listings hourly and scan repository file lists separately. Gated files, nested licenses and unusual wording can cause gaps. We exclude matches we can no longer verify.</p>
+<p>We check new and updated listings hourly. A separate scan checks root license files and READMEs. Counts are a lower bound. Gated files, nested licenses and unusual wording can cause gaps. We exclude matches we can no longer verify.</p>
 <p>These counts describe published terms. They cannot tell us which datasets Anthropic used for training.</p></details>
 <p><a href="/api/data">Data API</a> · <a href="https://github.com/ims-kdks/no-claude-tracker">Source code</a> · Inspired by <a href="https://mitncpulse.dev/#overview">MITNC Pulse ↗</a></p></main>
 <script src="data.js"></script><script src="app.js"></script></body></html>

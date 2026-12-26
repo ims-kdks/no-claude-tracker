@@ -14,10 +14,10 @@ class IncrementalTests(unittest.TestCase):
     def test_license_only_and_boundaries(self):
         window=inc.begin(self.start,self.end)
         recent=([item('future',31),item('org/plain',21),item('old',14)],'next')
-        with patch.object(inc.audit,'request',side_effect=[recent,manifest('LICENSE','README.md'),'MIT + NO CLAUDE License\nAnthropic']) as read,inc.cf.ThreadPoolExecutor(1) as pool:
+        with patch.object(inc.audit,'request',side_effect=[recent,manifest('LICENSE','README.md'),'MIT + NO CLAUDE License\nAnthropic','plain README']) as read,inc.cf.ThreadPoolExecutor(1) as pool:
             inc.batch(window,pool,10)
             self.assertEqual(window['candidates'],['org/plain'])
-            self.assertEqual(read.call_count,3)
+            self.assertEqual(read.call_count,4)
             self.assertEqual(window['checked'],1)
             self.assertEqual(window['next'],'')
     def test_resume_mid_page(self):
@@ -38,3 +38,12 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(coverage['incremental']['missingList'],0)
         self.assertEqual(coverage['delta'],self.end)
         self.assertNotIn('incrementalState',coverage)
+
+    def test_exhausted_retries(self):
+        coverage={'delta':self.start}
+        with patch.object(inc.audit,'request',side_effect=[([item('a',23)],'')]+[OSError()]*4):
+            inc.run(coverage,self.end,lambda *_:None,self.fail,[])
+        status=coverage['incremental']
+        self.assertEqual((status['checked'],status['unverified'],status['missingList']),(1,1,1))
+        self.assertTrue(status['complete'])
+        self.assertEqual(coverage['delta'],self.end)

@@ -34,6 +34,8 @@ if(!d.rows)throw Error()
 catalogSize=d.coverage?.lastCount||0
 refreshAudit()
 rows=d.rows
+const delta=d.coverage?.incremental
+if($('deltaStatus')) $('deltaStatus').textContent=delta?.unverified==null?'':'Latest incremental window: '+delta.checked.toLocaleString('en-US')+' checked · '+delta.unverified+' unresolved after retries'
 stamp='Updated '+fmt(d.at)
 $('status').textContent=d.storage==='snapshot'?'Saved snapshot':stamp+(d.coverage?.issues?.length?' · Partial update':'')
 panels(d);reset()
@@ -61,6 +63,12 @@ async function refreshAudit(){
     $('pace').textContent=elapsed>=30?n(Math.round(rate))+' repos/hour · average':'Measuring speed…'
     const eta=d.updated+3600000*(catalogSize-d.processed)/rate
     $('arrival').textContent=d.done?'Finished '+fmt(d.updated):stale?'Waiting for next checkpoint':elapsed>=30&&catalogSize>d.processed?'Estimated finish ~ '+new Date(eta).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'Estimating finish…'
+    if(d.schema===2){
+      $('outcomes').textContent=n(d.cards)+' READMEs read · '+n(d.files)+' license files read · '+n(d.matched)+' candidates for review'
+      $('checkpoint').textContent='Newest first · '+n(d.retryPending)+' awaiting retry · '+n(d.unverified)+' unresolved after retries · '+n(d.noDocs)+' without recognized files · Saved '+fmt(d.updated)
+      if(d.legacyProcessed) $('checkpoint').textContent+=' · Earlier license-only pass: '+n(d.legacyProcessed)+' checks (excluded from this progress)'
+      return
+    }
     $('outcomes').textContent=n(d.listed)+' file lists read · '+n(d.withFiles)+' repos with license files · '+n(d.files)+' files read · '+n(d.matched)+' matching repos in this pass'
     $('checkpoint').textContent='Saved '+fmt(d.updated)+' · '+n(d.missingList)+' unavailable lists · '+n(d.unread)+' unreadable files'
   } catch { $('progressLabel').textContent='Progress unavailable · retrying' }
